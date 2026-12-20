@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       base_gsi_url:
-        description: 'Taban LineageOS arm64_bgN (EXT4) İndirme Linki'
+        description: 'Taban LineageOS EXT4 İndirme Linki (.7z, .img.xz veya .img.gz)'
         required: true
-        default: 'https://github.com...'
+        default: 'https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2016/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z/download'
 
 jobs:
   build-sproutaosp-bgn:
@@ -20,7 +20,7 @@ jobs:
       - name: Gerekli Paketleri Kur
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget xz-utils gzip e2fsprogs file python3-pil
+          sudo apt-get install -y wget xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
 
       - name: Sprout Temalı Bootanimation ve Duvar Kağıdı Üret
         run: |
@@ -31,7 +31,7 @@ jobs:
           os.makedirs("generated/part0", exist_ok=True)
           os.makedirs("generated/part1", exist_ok=True)
 
-          # 1. Duvar Kağıdı Üret (720x1600 - Çilek Kırmızısı & Pastel Nane Geçişli)
+          # 1. Duvar Kağıdı Üret (720x1600 - Galaxy A03s Tam Ekran)
           wp = Image.new("RGB", (720, 1600), "#D93848")
           draw_wp = ImageDraw.Draw(wp)
           for y in range(1600):
@@ -39,26 +39,22 @@ jobs:
               g = int(230 + (56 - 230) * (y / 1600))
               b = int(207 + (72 - 207) * (y / 1600))
               draw_wp.line([(0, y), (720, y)], fill=(r, g, b))
-          # Pembe-Beyaz Atkı Şeritleri
           for i, stripe_y in enumerate(range(720, 880, 20)):
               color = "#FFFFFF" if i % 2 == 0 else "#FADADD"
               draw_wp.rectangle([0, stripe_y, 720, stripe_y + 20], fill=color)
           wp.save("generated/sprout_wallpaper.jpg", quality=95)
 
-          # 2. Bootanimation Kareleri Üret (720x1600 Siyah Arka Plan, Ortada Sprout Amblemi)
+          # 2. Bootanimation Kareleri Üret (720x1600)
           def draw_sprout_frame(path, scale):
               img = Image.new("RGB", (720, 1600), "#000000")
               d = ImageDraw.Draw(img)
               cx, cy = 360, 800
               r = int(110 * scale)
               if r > 5:
-                  # Çilek Gövdesi
                   d.ellipse([cx - r, cy - r, cx + r, cy + int(r * 1.2)], fill="#D93848")
-                  # Nane Yeşili Yapraklar
                   leaf_r = int(r * 0.55)
                   d.ellipse([cx - r, cy - r - int(leaf_r * 0.4), cx, cy - r + leaf_r], fill="#A8E6CF")
                   d.ellipse([cx, cy - r - int(leaf_r * 0.4), cx + r, cy - r + leaf_r], fill="#A8E6CF")
-                  # Atkı Detayı
                   d.rectangle([cx - int(r * 0.7), cy + int(r * 0.9), cx + int(r * 0.7), cy + int(r * 1.15)], fill="#FADADD")
               img.save(path)
 
@@ -72,7 +68,6 @@ jobs:
           with open("generated/desc.txt", "w") as f:
               f.write("720 1600 30\np 1 0 part0\np 0 0 part1\n")
 
-          # Sıkıştırmasız (ZIP_STORED) bootanimation.zip Paketle
           with zipfile.ZipFile("generated/bootanimation.zip", "w", compression=zipfile.ZIP_STORED) as zf:
               zf.write("generated/desc.txt", "desc.txt")
               for folder in ["part0", "part1"]:
@@ -80,49 +75,75 @@ jobs:
                       zf.write(f"generated/{folder}/{fname}", f"{folder}/{fname}")
           EOF
 
-      - name: Taban LineageOS bgN İmajını İndir ve Aç
+      - name: Taban LineageOS İmajını İndir, Çıkar ve Dönüştür
         run: |
-          mkdir -p work
-          wget -O work/base_gsi "${{ github.event.inputs.base_gsi_url }}"
-          if file work/base_gsi | grep -q "XZ"; then
-            mv work/base_gsi work/system.img.xz
-            xz -d work/system.img.xz
-          elif file work/base_gsi | grep -q "gzip"; then
-            mv work/base_gsi work/system.img.gz
-            gzip -d work/system.img.gz
+          mkdir -p work/extracted
+          wget -L --user-agent="Mozilla/5.0" -O work/archive "${{ github.event.inputs.base_gsi_url }}"
+          FILE_TYPE=$(file -b work/archive)
+          echo "İndirilen dosya türü: $FILE_TYPE"
+
+          if echo "$FILE_TYPE" | grep -qi "7-zip"; then
+            7z x work/archive -owork/extracted
+          elif echo "$FILE_TYPE" | grep -qi "XZ"; then
+            xz -dc work/archive > work/extracted/system.img
+          elif echo "$FILE_TYPE" | grep -qi "gzip"; then
+            gzip -dc work/archive > work/extracted/system.img
+          elif echo "$FILE_TYPE" | grep -qi "Zip"; then
+            unzip work/archive -d work/extracted
           else
-            mv work/base_gsi work/system.img
+            mv work/archive work/extracted/system.img
+          fi
+
+          IMG_FILE=$(find work/extracted -type f -name "*.img" | head -n 1)
+          echo "Bulunan imaj: $IMG_FILE"
+          file "$IMG_FILE"
+
+          if file "$IMG_FILE" | grep -qi "sparse"; then
+            echo "Sparse imaj tespit edildi, ham EXT4 formatına çevriliyor..."
+            simg2img "$IMG_FILE" work/raw_system.img
+          else
+            mv "$IMG_FILE" work/raw_system.img
           fi
 
       - name: Sistem İmajını Bağla ve Özelleştir
         run: |
-          e2fsck -f -y work/system.img || true
-          resize2fs work/system.img 5500M
+          e2fsck -f -y work/raw_system.img || true
+          truncate -s +500M work/raw_system.img
+          resize2fs work/raw_system.img
           mkdir -p mnt
-          sudo mount -o loop,rw work/system.img mnt
+          sudo mount -o loop,rw work/raw_system.img mnt
 
-          # Bootanimation Kopyala
-          sudo cp generated/bootanimation.zip mnt/system/product/media/bootanimation.zip
-          sudo chmod 644 mnt/system/product/media/bootanimation.zip
+          if [ -d "mnt/system" ]; then
+            SYS_DIR="mnt/system"
+          else
+            SYS_DIR="mnt"
+          fi
 
-          # Duvar Kağıdını Kopyala
-          sudo mkdir -p mnt/system/product/media/wallpapers/SproutAOSP
-          sudo cp generated/sprout_wallpaper.jpg mnt/system/product/media/wallpapers/SproutAOSP/
-          sudo chmod 644 mnt/system/product/media/wallpapers/SproutAOSP/sprout_wallpaper.jpg
+          # Bootanimation Ekle
+          sudo mkdir -p "$SYS_DIR/product/media"
+          sudo cp generated/bootanimation.zip "$SYS_DIR/product/media/bootanimation.zip"
+          sudo chmod 644 "$SYS_DIR/product/media/bootanimation.zip"
 
-          # Build.prop Kimliği (SproutAOSP)
-          BUILD_PROP="mnt/system/build.prop"
-          sudo sed -i 's/ro.lineage.display.version=.*/ro.lineage.display.version=SproutAOSP-1.0-arm64_bgN/g' $BUILD_PROP
-          echo "ro.sproutaosp.version=1.0" | sudo tee -a $BUILD_PROP
-          echo "ro.sproutaosp.variant=arm64_bgN" | sudo tee -a $BUILD_PROP
-          echo "ro.sproutaosp.maintainer=Mert" | sudo tee -a $BUILD_PROP
+          # Duvar Kağıdı Ekle
+          sudo mkdir -p "$SYS_DIR/product/media/wallpapers/SproutAOSP"
+          sudo cp generated/sprout_wallpaper.jpg "$SYS_DIR/product/media/wallpapers/SproutAOSP/"
+          sudo chmod 644 "$SYS_DIR/product/media/wallpapers/SproutAOSP/sprout_wallpaper.jpg"
 
-      - name: İmajı Küçült ve Sıkıştır
+          # Build.prop Özelleştir
+          BUILD_PROP="$SYS_DIR/build.prop"
+          if [ -f "$BUILD_PROP" ]; then
+            sudo sed -i 's/ro.lineage.display.version=.*/ro.lineage.display.version=SproutAOSP-1.0-arm64_bgN/g' "$BUILD_PROP"
+            echo "ro.sproutaosp.version=1.0" | sudo tee -a "$BUILD_PROP"
+            echo "ro.sproutaosp.variant=arm64_bgN" | sudo tee -a "$BUILD_PROP"
+            echo "ro.sproutaosp.maintainer=Mert" | sudo tee -a "$BUILD_PROP"
+          fi
+
+      - name: İmajı Kapat, Küçült ve Paketle
         run: |
           sudo umount mnt
-          e2fsck -f -y work/system.img || true
-          resize2fs -M work/system.img
-          mv work/system.img SproutAOSP-1.0-arm64_bgN-vndklite.img
+          e2fsck -f -y work/raw_system.img || true
+          resize2fs -M work/raw_system.img
+          mv work/raw_system.img SproutAOSP-1.0-arm64_bgN-vndklite.img
           xz -T0 -6 SproutAOSP-1.0-arm64_bgN-vndklite.img
 
       - name: GitHub Releases Üzerinde Yayınla
