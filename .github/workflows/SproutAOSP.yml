@@ -85,11 +85,16 @@ jobs:
           URL="${{ github.event.inputs.base_gsi_url }}"
 
           if [ -z "$URL" ]; then
-            echo "Otomatik olarak en güncel MisterZtr GAPPS-EXT4 GSI linki alınıyor..."
-            URL=$(curl -s https://github.com | jq -r '.assets[] | select(.name | test("GAPPS-EXT4"; "i")) | .browser_download_url' | head -n 1)
+            echo "GitHub API üzerinden en güncel MisterZtr GAPPS-EXT4 GSI linki alınıyor..."
+            URL=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://github.com | jq -r '.[].assets[] | select(.name | test("GAPPS-EXT4"; "i")) | .browser_download_url' | head -n 1)
           fi
 
           echo "İndirilecek adres: $URL"
+          if [ -z "$URL" ] || [ "$URL" = "null" ]; then
+            echo "HATA: İndirme linki alınamadı!"
+            exit 1
+          fi
+
           curl -f -L -A "Mozilla/5.0" -o work/archive "$URL"
 
           FILE_TYPE=$(file -b work/archive)
