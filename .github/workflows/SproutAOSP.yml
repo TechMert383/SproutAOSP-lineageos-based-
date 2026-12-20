@@ -1,0 +1,135 @@
+name: Build SproutAOSP arm64_bgN (Tek Dosya)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_gsi_url:
+        description: 'Taban LineageOS arm64_bgN (EXT4) İndirme Linki'
+        required: true
+        default: 'https://github.com...'
+
+jobs:
+  build-sproutaosp-bgn:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disk Alanı Aç
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h
+
+      - name: Gerekli Paketleri Kur
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget xz-utils gzip e2fsprogs file python3-pil
+
+      - name: Sprout Temalı Bootanimation ve Duvar Kağıdı Üret
+        run: |
+          python3 - << 'EOF'
+          import os, zipfile
+          from PIL import Image, ImageDraw
+
+          os.makedirs("generated/part0", exist_ok=True)
+          os.makedirs("generated/part1", exist_ok=True)
+
+          # 1. Duvar Kağıdı Üret (720x1600 - Çilek Kırmızısı & Pastel Nane Geçişli)
+          wp = Image.new("RGB", (720, 1600), "#D93848")
+          draw_wp = ImageDraw.Draw(wp)
+          for y in range(1600):
+              r = int(168 + (217 - 168) * (y / 1600))
+              g = int(230 + (56 - 230) * (y / 1600))
+              b = int(207 + (72 - 207) * (y / 1600))
+              draw_wp.line([(0, y), (720, y)], fill=(r, g, b))
+          # Pembe-Beyaz Atkı Şeritleri
+          for i, stripe_y in enumerate(range(720, 880, 20)):
+              color = "#FFFFFF" if i % 2 == 0 else "#FADADD"
+              draw_wp.rectangle([0, stripe_y, 720, stripe_y + 20], fill=color)
+          wp.save("generated/sprout_wallpaper.jpg", quality=95)
+
+          # 2. Bootanimation Kareleri Üret (720x1600 Siyah Arka Plan, Ortada Sprout Amblemi)
+          def draw_sprout_frame(path, scale):
+              img = Image.new("RGB", (720, 1600), "#000000")
+              d = ImageDraw.Draw(img)
+              cx, cy = 360, 800
+              r = int(110 * scale)
+              if r > 5:
+                  # Çilek Gövdesi
+                  d.ellipse([cx - r, cy - r, cx + r, cy + int(r * 1.2)], fill="#D93848")
+                  # Nane Yeşili Yapraklar
+                  leaf_r = int(r * 0.55)
+                  d.ellipse([cx - r, cy - r - int(leaf_r * 0.4), cx, cy - r + leaf_r], fill="#A8E6CF")
+                  d.ellipse([cx, cy - r - int(leaf_r * 0.4), cx + r, cy - r + leaf_r], fill="#A8E6CF")
+                  # Atkı Detayı
+                  d.rectangle([cx - int(r * 0.7), cy + int(r * 0.9), cx + int(r * 0.7), cy + int(r * 1.15)], fill="#FADADD")
+              img.save(path)
+
+          for i in range(15):
+              draw_sprout_frame(f"generated/part0/{i:04d}.png", (i + 1) / 15.0)
+
+          for i in range(10):
+              pulse = 1.0 + (0.08 if i < 5 else -0.04)
+              draw_sprout_frame(f"generated/part1/{i:04d}.png", pulse)
+
+          with open("generated/desc.txt", "w") as f:
+              f.write("720 1600 30\np 1 0 part0\np 0 0 part1\n")
+
+          # Sıkıştırmasız (ZIP_STORED) bootanimation.zip Paketle
+          with zipfile.ZipFile("generated/bootanimation.zip", "w", compression=zipfile.ZIP_STORED) as zf:
+              zf.write("generated/desc.txt", "desc.txt")
+              for folder in ["part0", "part1"]:
+                  for fname in sorted(os.listdir(f"generated/{folder}")):
+                      zf.write(f"generated/{folder}/{fname}", f"{folder}/{fname}")
+          EOF
+
+      - name: Taban LineageOS bgN İmajını İndir ve Aç
+        run: |
+          mkdir -p work
+          wget -O work/base_gsi "${{ github.event.inputs.base_gsi_url }}"
+          if file work/base_gsi | grep -q "XZ"; then
+            mv work/base_gsi work/system.img.xz
+            xz -d work/system.img.xz
+          elif file work/base_gsi | grep -q "gzip"; then
+            mv work/base_gsi work/system.img.gz
+            gzip -d work/system.img.gz
+          else
+            mv work/base_gsi work/system.img
+          fi
+
+      - name: Sistem İmajını Bağla ve Özelleştir
+        run: |
+          e2fsck -f -y work/system.img || true
+          resize2fs work/system.img 5500M
+          mkdir -p mnt
+          sudo mount -o loop,rw work/system.img mnt
+
+          # Bootanimation Kopyala
+          sudo cp generated/bootanimation.zip mnt/system/product/media/bootanimation.zip
+          sudo chmod 644 mnt/system/product/media/bootanimation.zip
+
+          # Duvar Kağıdını Kopyala
+          sudo mkdir -p mnt/system/product/media/wallpapers/SproutAOSP
+          sudo cp generated/sprout_wallpaper.jpg mnt/system/product/media/wallpapers/SproutAOSP/
+          sudo chmod 644 mnt/system/product/media/wallpapers/SproutAOSP/sprout_wallpaper.jpg
+
+          # Build.prop Kimliği (SproutAOSP)
+          BUILD_PROP="mnt/system/build.prop"
+          sudo sed -i 's/ro.lineage.display.version=.*/ro.lineage.display.version=SproutAOSP-1.0-arm64_bgN/g' $BUILD_PROP
+          echo "ro.sproutaosp.version=1.0" | sudo tee -a $BUILD_PROP
+          echo "ro.sproutaosp.variant=arm64_bgN" | sudo tee -a $BUILD_PROP
+          echo "ro.sproutaosp.maintainer=Mert" | sudo tee -a $BUILD_PROP
+
+      - name: İmajı Küçült ve Sıkıştır
+        run: |
+          sudo umount mnt
+          e2fsck -f -y work/system.img || true
+          resize2fs -M work/system.img
+          mv work/system.img SproutAOSP-1.0-arm64_bgN-vndklite.img
+          xz -T0 -6 SproutAOSP-1.0-arm64_bgN-vndklite.img
+
+      - name: GitHub Releases Üzerinde Yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-bgN-${{ github.run_number }}
+          name: SproutAOSP v1.0 (arm64_bgN)
+          files: SproutAOSP-1.0-arm64_bgN-vndklite.img.xz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
