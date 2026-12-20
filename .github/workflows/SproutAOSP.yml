@@ -6,7 +6,7 @@ on:
       base_gsi_url:
         description: 'Taban LineageOS EXT4 İndirme Linki'
         required: true
-        default: 'https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2016/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z/download'
+        default: 'https://sourceforge.net'
 
 jobs:
   build-sproutaosp-bgn:
@@ -20,7 +20,7 @@ jobs:
       - name: Gerekli Paketleri Kur
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
+          sudo apt-get install -y curl wget xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
 
       - name: Sprout Temalı Bootanimation ve Duvar Kağıdı Üret
         run: |
@@ -78,7 +78,7 @@ jobs:
       - name: Taban LineageOS İmajını İndir, Çıkar ve Dönüştür
         run: |
           mkdir -p work/extracted
-          wget -L --user-agent="Mozilla/5.0" -O work/archive "${{ github.event.inputs.base_gsi_url }}"
+          curl -f -L -A "Wget/1.21.2" -o work/archive "${{ github.event.inputs.base_gsi_url }}"
           FILE_TYPE=$(file -b work/archive)
           echo "İndirilen dosya türü: $FILE_TYPE"
 
