@@ -1,181 +1,155 @@
-name: Build SproutAOSP arm64_bgN (Canlı Bulucu)
+name: Build TeayAOSP From Source (arm64_bgN)
 
 on:
   workflow_dispatch:
     inputs:
-      base_gsi_url:
-        description: 'Taban LineageOS EXT4 Linki (Boş bırakın, sistem otomatik bulacak)'
-        required: false
-        default: ''
+      lineage_branch:
+        description: 'LineageOS / TrebleDroid Kaynak Dalı (Örn: lineage-21.0 veya lineage-22.2)'
+        required: true
+        default: 'lineage-21.0'
 
 concurrency:
-  group: sproutaosp-build
+  group: teayaosp-source-build
   cancel-in-progress: true
 
 jobs:
-  build-sproutaosp-bgn:
-    runs-on: ubuntu-latest
+  compile-teayaosp:
+    runs-on: self-hosted
     steps:
-      - name: Disk Alanı Aç
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          df -h
-
-      - name: Gerekli Paketleri Kur
+      - name: Gerekli Derleme Paketlerini Kur
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl wget jq xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3-pil repo
 
-      - name: Sprout Temalı Bootanimation ve Duvar Kağıdı Üret
+      - name: Çalışma Dizinini Hazırla ve Repo Başlat
         run: |
+          mkdir -p ~/teayaosp
+          cd ~/teayaosp
+          git config --global user.name "Mert"
+          git config --global user.email "mert@teayaosp.local"
+          git config --global color.ui false
+
+          # TrebleDroid / AndyYan GSI Manifesti ile LineageOS Kaynaklarını Başlat
+          repo init -u https://github.com -b ${{ github.event.inputs.lineage_branch }} --git-lfs --depth=1
+
+          # TrebleDroid GSI Local Manifest Ekle (arm64_bgN & EXT4 Desteği İçin)
+          mkdir -p .repo/local_manifests
+          curl -L -o .repo/local_manifests/treble.xml https://githubusercontent.com{{ github.event.inputs.lineage_branch }}/treble.xml || true
+
+      - name: Kaynak Kodları İndir (Repo Sync)
+        run: |
+          cd ~/teayaosp
+          repo sync -c -j$(nproc) --force-sync --no-clone-bundle --no-tags
+
+      - name: TrebleDroid Yamalarını Uygula
+        run: |
+          cd ~/teayaosp
+          if [ -d "treble_patches" ]; then
+            bash treble_patches/apply.sh .
+          fi
+
+      - name: TeayAOSP Tema, Bootanimation (720x1600) ve Duvar Kağıdı Üret
+        run: |
+          cd ~/teayaosp
+          mkdir -p vendor/teayaosp/media/part0 vendor/teayaosp/media/part1 vendor/teayaosp/overlay/frameworks/base/core/res/res/drawable-nodpi
+
           python3 - << 'EOF'
           import os, zipfile
           from PIL import Image, ImageDraw
 
-          os.makedirs("generated/part0", exist_ok=True)
-          os.makedirs("generated/part1", exist_ok=True)
-
-          # 1. Duvar Kağıdı Üret (720x1600 - Galaxy A03s Tam Ekran)
-          wp = Image.new("RGB", (720, 1600), "#D93848")
+          # 1. TeayAOSP Varsayılan Duvar Kağıdı (720x1600 - Galaxy A03s Tam Ekran)
+          wp = Image.new("RGB", (720, 1600), "#0F172A")
           draw_wp = ImageDraw.Draw(wp)
           for y in range(1600):
-              r = int(168 + (217 - 168) * (y / 1600))
-              g = int(230 + (56 - 230) * (y / 1600))
-              b = int(207 + (72 - 207) * (y / 1600))
+              r = int(15 + (14 - 15) * (y / 1600))
+              g = int(23 + (165 - 23) * (y / 1600))
+              b = int(42 + (233 - 42) * (y / 1600))
               draw_wp.line([(0, y), (720, y)], fill=(r, g, b))
-          for i, stripe_y in enumerate(range(720, 880, 20)):
-              color = "#FFFFFF" if i % 2 == 0 else "#FADADD"
-              draw_wp.rectangle([0, stripe_y, 720, stripe_y + 20], fill=color)
-          wp.save("generated/sprout_wallpaper.jpg", quality=95)
+          draw_wp.ellipse([160, 600, 560, 1000], outline="#38BDF8", width=6)
+          draw_wp.ellipse([220, 660, 500, 940], outline="#E0F2FE", width=3)
+          wp.save("vendor/teayaosp/overlay/frameworks/base/core/res/res/drawable-nodpi/default_wallpaper.jpg", quality=95)
 
-          # 2. Bootanimation Kareleri Üret (720x1600)
-          def draw_sprout_frame(path, scale):
+          # 2. TeayAOSP Bootanimation Kareleri (720x1600)
+          def draw_teay_frame(path, scale):
               img = Image.new("RGB", (720, 1600), "#000000")
               d = ImageDraw.Draw(img)
               cx, cy = 360, 800
-              r = int(110 * scale)
+              r = int(120 * scale)
               if r > 5:
-                  d.ellipse([cx - r, cy - r, cx + r, cy + int(r * 1.2)], fill="#D93848")
-                  leaf_r = int(r * 0.55)
-                  d.ellipse([cx - r, cy - r - int(leaf_r * 0.4), cx, cy - r + leaf_r], fill="#A8E6CF")
-                  d.ellipse([cx, cy - r - int(leaf_r * 0.4), cx + r, cy - r + leaf_r], fill="#A8E6CF")
-                  d.rectangle([cx - int(r * 0.7), cy + int(r * 0.9), cx + int(r * 0.7), cy + int(r * 1.15)], fill="#FADADD")
+                  d.ellipse([cx - r, cy - r, cx + r, cy + r], outline="#0EA5E9", width=10)
+                  inner_r = int(r * 0.6)
+                  if inner_r > 3:
+                      d.ellipse([cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r], fill="#38BDF8")
               img.save(path)
 
           for i in range(15):
-              draw_sprout_frame(f"generated/part0/{i:04d}.png", (i + 1) / 15.0)
+              draw_teay_frame(f"vendor/teayaosp/media/part0/{i:04d}.png", (i + 1) / 15.0)
 
           for i in range(10):
               pulse = 1.0 + (0.08 if i < 5 else -0.04)
-              draw_sprout_frame(f"generated/part1/{i:04d}.png", pulse)
+              draw_teay_frame(f"vendor/teayaosp/media/part1/{i:04d}.png", pulse)
 
-          with open("generated/desc.txt", "w") as f:
+          with open("vendor/teayaosp/media/desc.txt", "w") as f:
               f.write("720 1600 30\np 1 0 part0\np 0 0 part1\n")
 
-          with zipfile.ZipFile("generated/bootanimation.zip", "w", compression=zipfile.ZIP_STORED) as zf:
-              zf.write("generated/desc.txt", "desc.txt")
+          with zipfile.ZipFile("vendor/teayaosp/media/bootanimation.zip", "w", compression=zipfile.ZIP_STORED) as zf:
+              zf.write("vendor/teayaosp/media/desc.txt", "desc.txt")
               for folder in ["part0", "part1"]:
-                  for fname in sorted(os.listdir(f"generated/{folder}")):
-                      zf.write(f"generated/{folder}/{fname}", f"{folder}/{fname}")
+                  for fname in sorted(os.listdir(f"vendor/teayaosp/media/{folder}")):
+                      zf.write(f"vendor/teayaosp/media/{folder}/{fname}", f"{folder}/{fname}")
           EOF
 
-      - name: Canlı GitHub GSI Bul, İndir ve Dönüştür
+          # TeayAOSP Ürün Yapılandırma Dosyası (teayaosp.mk)
+          cat << 'EOF' > vendor/teayaosp/teayaosp.mk
+          PRODUCT_COPY_FILES += \
+              vendor/teayaosp/media/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip
+
+          DEVICE_PACKAGE_OVERLAYS += vendor/teayaosp/overlay
+
+          PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
+              ro.teayaosp.version=1.0 \
+              ro.teayaosp.maintainer=Mert \
+              ro.lineage.display.version=TeayAOSP-1.0-arm64_bgN
+          EOF
+
+      - name: GSI Yapılandırmasını (arm64_bgN + EXT4) Oluştur ve Derle
         run: |
-          mkdir -p work/extracted
-          URL="${{ github.event.inputs.base_gsi_url }}"
+          cd ~/teayaosp
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          ccache -M 50G
 
-          if [ -z "$URL" ]; then
-            echo "GitHub üzerinde aktif arm64_bgN EXT4 GSI aranıyor..."
-            REPOS=("TrebleDroid/treble_experimentations" "ponces/treble_build_los" "Super-Linux/Lineage-GSI" "nazim-can/LineageOS-GSI")
-            for REPO in "${REPOS[@]}"; do
-              echo "Kontrol ediliyor: $REPO"
-              FOUND=$(curl -s "https://github.com" | jq -r '.[].assets[] | select(.name | test("arm64.*bgN|GAPPS.*EXT4"; "i")) | select(.name | test("erofs"; "i") | not) | .browser_download_url' | head -n 1)
-              if [ -n "$FOUND" ] && [ "$FOUND" != "null" ]; then
-                URL="$FOUND"
-                echo "Çalışan canlı link bulundu: $URL"
-                break
-              fi
-            done
+          source build/envsetup.sh
+
+          # Treble GSI Makefile Oluştur (arm64_bgN ve EXT4)
+          if [ -d "device/phh/treble" ]; then
+            cd device/phh/treble
+            bash generate.sh lineage
+            cd ~/teayaosp
           fi
 
-          if [ -z "$URL" ]; then
-            echo "HATA: Otomatik depo taramasında dosya bulunamadı. Lütfen manuel link girin."
-            exit 1
-          fi
+          # TeayAOSP Özelleştirmesini Treble Sistemine Dahil Et
+          echo '-include vendor/teayaosp/teayaosp.mk' >> device/phh/treble/base.mk
 
-          curl -f -L -o work/archive "$URL"
-          FILE_TYPE=$(file -b work/archive)
-          echo "İndirilen dosya türü: $FILE_TYPE"
+          # EXT4 Dosya Sistemini Zorla (SM-A037F Çekirdek Uyumluluğu İçin)
+          export BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE=ext4
 
-          if echo "$FILE_TYPE" | grep -qi "7-zip"; then
-            7z x work/archive -owork/extracted
-          elif echo "$FILE_TYPE" | grep -qi "XZ"; then
-            xz -dc work/archive > work/extracted/system.img
-          elif echo "$FILE_TYPE" | grep -qi "gzip"; then
-            gzip -dc work/archive > work/extracted/system.img
-          elif echo "$FILE_TYPE" | grep -qi "Zip"; then
-            unzip work/archive -d work/extracted
-          else
-            mv work/archive work/extracted/system.img
-          fi
+          # arm64_bgN Hedefini Seç ve Derle
+          lunch treble_arm64_bgN-userdebug || lunch treble_arm64_bgN-ap2a-userdebug
+          mka systemimage -j$(nproc)
 
-          IMG_FILE=$(find work/extracted -type f -name "*.img" | head -n 1)
-          echo "Bulunan imaj: $IMG_FILE"
-          file "$IMG_FILE"
-
-          if file "$IMG_FILE" | grep -qi "sparse"; then
-            echo "Sparse imaj tespit edildi, ham EXT4 formatına çevriliyor..."
-            simg2img "$IMG_FILE" work/raw_system.img
-          else
-            mv "$IMG_FILE" work/raw_system.img
-          fi
-
-      - name: Sistem İmajını Bağla ve Özelleştir
+      - name: Çıktı İmajını Paketle
         run: |
-          e2fsck -f -y work/raw_system.img || true
-          truncate -s +500M work/raw_system.img
-          resize2fs work/raw_system.img
-          mkdir -p mnt
-          sudo mount -o loop,rw work/raw_system.img mnt
-
-          if [ -d "mnt/system" ]; then
-            SYS_DIR="mnt/system"
-          else
-            SYS_DIR="mnt"
-          fi
-
-          # Bootanimation Ekle
-          sudo mkdir -p "$SYS_DIR/product/media"
-          sudo cp generated/bootanimation.zip "$SYS_DIR/product/media/bootanimation.zip"
-          sudo chmod 644 "$SYS_DIR/product/media/bootanimation.zip"
-
-          # Duvar Kağıdı Ekle
-          sudo mkdir -p "$SYS_DIR/product/media/wallpapers/SproutAOSP"
-          sudo cp generated/sprout_wallpaper.jpg "$SYS_DIR/product/media/wallpapers/SproutAOSP/"
-          sudo chmod 644 "$SYS_DIR/product/media/wallpapers/SproutAOSP/sprout_wallpaper.jpg"
-
-          # Build.prop Özelleştir
-          BUILD_PROP="$SYS_DIR/build.prop"
-          if [ -f "$BUILD_PROP" ]; then
-            sudo sed -i 's/ro.lineage.display.version=.*/ro.lineage.display.version=SproutAOSP-1.0-arm64_bgN/g' "$BUILD_PROP"
-            echo "ro.sproutaosp.version=1.0" | sudo tee -a "$BUILD_PROP"
-            echo "ro.sproutaosp.variant=arm64_bgN" | sudo tee -a "$BUILD_PROP"
-            echo "ro.sproutaosp.maintainer=Mert" | sudo tee -a "$BUILD_PROP"
-          fi
-
-      - name: İmajı Kapat, Küçült ve Paketle
-        run: |
-          sudo umount mnt
-          e2fsck -f -y work/raw_system.img || true
-          resize2fs -M work/raw_system.img
-          mv work/raw_system.img SproutAOSP-1.0-arm64_bgN-vndklite.img
-          xz -T0 -6 SproutAOSP-1.0-arm64_bgN-vndklite.img
+          cd ~/teayaosp
+          OUT_IMG=$(find out/target/product -name "system.img" | head -n 1)
+          cp "$OUT_IMG" $GITHUB_WORKSPACE/TeayAOSP-1.0-arm64_bgN-EXT4.img
+          xz -T0 -6 $GITHUB_WORKSPACE/TeayAOSP-1.0-arm64_bgN-EXT4.img
 
       - name: GitHub Releases Üzerinde Yayınla
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0-bgN-${{ github.run_number }}
-          name: SproutAOSP v1.0 (arm64_bgN)
-          files: SproutAOSP-1.0-arm64_bgN-vndklite.img.xz
+          tag_name: v1.0-teayaosp-src-${{ github.run_number }}
+          name: TeayAOSP v1.0 Source Build (arm64_bgN EXT4)
+          files: TeayAOSP-1.0-arm64_bgN-EXT4.img.xz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
