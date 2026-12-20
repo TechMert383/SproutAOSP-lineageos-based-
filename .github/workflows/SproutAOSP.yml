@@ -1,11 +1,12 @@
-name: Build SproutAOSP arm64_bgN (GitHub Tabanlı)
+name: Build SproutAOSP arm64_bgN (Canlı Bulucu)
 
 on:
   workflow_dispatch:
     inputs:
       base_gsi_url:
-        description: 'Kendi GitHub Releases Taban ROM Linkiniz (.7z veya .img.xz)'
-        required: true
+        description: 'Taban LineageOS EXT4 Linki (Boş bırakın, sistem otomatik bulacak)'
+        required: false
+        default: ''
 
 concurrency:
   group: sproutaosp-build
@@ -23,7 +24,7 @@ jobs:
       - name: Gerekli Paketleri Kur
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl wget xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
+          sudo apt-get install -y curl wget jq xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
 
       - name: Sprout Temalı Bootanimation ve Duvar Kağıdı Üret
         run: |
@@ -78,10 +79,31 @@ jobs:
                       zf.write(f"generated/{folder}/{fname}", f"{folder}/{fname}")
           EOF
 
-      - name: GitHub Üzerinden Taban ROM İndir ve Çıkar
+      - name: Canlı GitHub GSI Bul, İndir ve Dönüştür
         run: |
           mkdir -p work/extracted
-          curl -f -L -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -o work/archive "${{ github.event.inputs.base_gsi_url }}"
+          URL="${{ github.event.inputs.base_gsi_url }}"
+
+          if [ -z "$URL" ]; then
+            echo "GitHub üzerinde aktif arm64_bgN EXT4 GSI aranıyor..."
+            REPOS=("TrebleDroid/treble_experimentations" "ponces/treble_build_los" "Super-Linux/Lineage-GSI" "nazim-can/LineageOS-GSI")
+            for REPO in "${REPOS[@]}"; do
+              echo "Kontrol ediliyor: $REPO"
+              FOUND=$(curl -s "https://github.com" | jq -r '.[].assets[] | select(.name | test("arm64.*bgN|GAPPS.*EXT4"; "i")) | select(.name | test("erofs"; "i") | not) | .browser_download_url' | head -n 1)
+              if [ -n "$FOUND" ] && [ "$FOUND" != "null" ]; then
+                URL="$FOUND"
+                echo "Çalışan canlı link bulundu: $URL"
+                break
+              fi
+            done
+          fi
+
+          if [ -z "$URL" ]; then
+            echo "HATA: Otomatik depo taramasında dosya bulunamadı. Lütfen manuel link girin."
+            exit 1
+          fi
+
+          curl -f -L -o work/archive "$URL"
           FILE_TYPE=$(file -b work/archive)
           echo "İndirilen dosya türü: $FILE_TYPE"
 
