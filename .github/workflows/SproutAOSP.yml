@@ -1,12 +1,12 @@
-name: Build SproutAOSP arm64_bgN (Tek Dosya)
+name: Build SproutAOSP arm64_bgN (Otomatik Link)
 
 on:
   workflow_dispatch:
     inputs:
       base_gsi_url:
-        description: 'Taban LineageOS EXT4 İndirme Linki'
-        required: true
-        default: 'https://sourceforge.net'
+        description: 'Taban LineageOS EXT4 Linki (Boş bırakırsanız en güncel GAPPS-EXT4 otomatik indirilir)'
+        required: false
+        default: ''
 
 concurrency:
   group: sproutaosp-build
@@ -24,7 +24,7 @@ jobs:
       - name: Gerekli Paketleri Kur
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl wget xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
+          sudo apt-get install -y curl wget jq xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
 
       - name: Sprout Temalı Bootanimation ve Duvar Kağıdı Üret
         run: |
@@ -82,7 +82,16 @@ jobs:
       - name: Taban LineageOS İmajını İndir, Çıkar ve Dönüştür
         run: |
           mkdir -p work/extracted
-          curl -f -L -A "Wget/1.21.2" -o work/archive "${{ github.event.inputs.base_gsi_url }}"
+          URL="${{ github.event.inputs.base_gsi_url }}"
+
+          if [ -z "$URL" ]; then
+            echo "Otomatik olarak en güncel MisterZtr GAPPS-EXT4 GSI linki alınıyor..."
+            URL=$(curl -s https://github.com | jq -r '.assets[] | select(.name | test("GAPPS-EXT4"; "i")) | .browser_download_url' | head -n 1)
+          fi
+
+          echo "İndirilecek adres: $URL"
+          curl -f -L -A "Mozilla/5.0" -o work/archive "$URL"
+
           FILE_TYPE=$(file -b work/archive)
           echo "İndirilen dosya türü: $FILE_TYPE"
 
