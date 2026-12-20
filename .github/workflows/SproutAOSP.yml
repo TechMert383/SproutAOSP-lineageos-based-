@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       base_gsi_url:
-        description: 'Taban LineageOS EXT4 İndirme Linki (.7z, .img.xz veya .img.gz)'
+        description: 'Taban LineageOS EXT4 İndirme Linki'
         required: true
         default: 'https://sourceforge.net/projects/misterztr-gsi/files/LineageOS/Android%2016/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z/download'
 
