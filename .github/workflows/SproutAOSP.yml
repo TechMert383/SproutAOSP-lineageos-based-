@@ -8,6 +8,10 @@ on:
         required: true
         default: 'https://sourceforge.net'
 
+concurrency:
+  group: sproutaosp-build
+  cancel-in-progress: true
+
 jobs:
   build-sproutaosp-bgn:
     runs-on: ubuntu-latest
