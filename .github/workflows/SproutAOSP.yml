@@ -1,12 +1,11 @@
-name: Build SproutAOSP arm64_bgN (Kesin Çözüm)
+name: Build SproutAOSP arm64_bgN (GitHub Tabanlı)
 
 on:
   workflow_dispatch:
     inputs:
       base_gsi_url:
-        description: 'Taban LineageOS EXT4 Linki'
+        description: 'Kendi GitHub Releases Taban ROM Linkiniz (.7z veya .img.xz)'
         required: true
-        default: 'https://sourceforge.net'
 
 concurrency:
   group: sproutaosp-build
@@ -24,7 +23,7 @@ jobs:
       - name: Gerekli Paketleri Kur
         run: |
           sudo apt-get update
-          sudo apt-get install -y xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil python3-requests python3-bs4 android-sdk-libsparse-utils
+          sudo apt-get install -y curl wget xz-utils gzip p7zip-full unzip e2fsprogs file python3-pil android-sdk-libsparse-utils
 
       - name: Sprout Temalı Bootanimation ve Duvar Kağıdı Üret
         run: |
@@ -79,52 +78,10 @@ jobs:
                       zf.write(f"generated/{folder}/{fname}", f"{folder}/{fname}")
           EOF
 
-      - name: Taban LineageOS İmajını İndir (SourceForge Korumasını Aşarak)
+      - name: GitHub Üzerinden Taban ROM İndir ve Çıkar
         run: |
           mkdir -p work/extracted
-          python3 - << 'EOF'
-          import requests, re, sys
-          from bs4 import BeautifulSoup
-
-          url = "${{ github.event.inputs.base_gsi_url }}"
-          session = requests.Session()
-          session.headers.update({
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-              "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-              "Accept-Language": "en-US,en;q=0.5"
-          })
-
-          print("İstek gönderiliyor:", url)
-          resp = session.get(url, allow_redirects=True, stream=True)
-
-          # Eğer SourceForge HTML bekleme sayfası döndürdüyse gerçek indirme linkini ayıkla
-          if "text/html" in resp.headers.get("Content-Type", ""):
-              print("SourceForge bekleme sayfası algılandı, gerçek ayna linki çekiliyor...")
-              soup = BeautifulSoup(resp.text, "html.parser")
-              meta = soup.find("meta", {"http-equiv": "refresh"})
-              if meta and "url=" in meta.get("content", "").lower():
-                  direct_url = meta["content"].split("url=", 1)[1].strip("'\" ")
-              else:
-                  link = soup.find("a", href=re.compile(r"downloads\.sourceforge\.net"))
-                  direct_url = link["href"] if link else url
-              print("Gerçek indirme adresi:", direct_url)
-              resp = session.get(direct_url, allow_redirects=True, stream=True)
-
-          resp.raise_for_status()
-          total = 0
-          with open("work/archive", "wb") as f:
-              for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                  if chunk:
-                      f.write(chunk)
-                      total += len(chunk)
-          print(f"İndirme tamamlandı! Toplam boyut: {total / (1024*1024):.2f} MB")
-          if total < 50 * 1024 * 1024:
-              print("HATA: İndirilen dosya çok küçük, geçerli bir ROM arşivi değil!")
-              sys.exit(1)
-          EOF
-
-      - name: Arşivi Çıkar ve Ham EXT4 İmajına Dönüştür
-        run: |
+          curl -f -L -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -o work/archive "${{ github.event.inputs.base_gsi_url }}"
           FILE_TYPE=$(file -b work/archive)
           echo "İndirilen dosya türü: $FILE_TYPE"
 
